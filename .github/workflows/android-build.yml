@@ -3,8 +3,7 @@ name: TheWarden Android Build
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 jobs:
   build:
@@ -14,13 +13,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find ZIP
-        run: ls -lh
-
       - name: Extract project
         run: |
           unzip -q TheWarden_Android_cloud_preview.zip -d extracted
-          find extracted -maxdepth 3 -type f | head -50
+          echo "Project contents:"
+          find extracted -maxdepth 4 -type f | head -100
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -28,13 +25,48 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install Android tools
         run: |
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+          sdkmanager "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.6'
+
+      - name: Locate Android project
+        run: |
+          SETTINGS=$(find extracted -name settings.gradle -o -name settings.gradle.kts | head -1)
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: No settings.gradle found"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project: $PROJECT_DIR"
+
+      - name: Build APK
+        run: |
+          gradle --no-daemon --stacktrace \
+            -p "$PROJECT_DIR" assembleRelease
+
+      - name: Find APK
+        run: |
+          find extracted -type f -name "*.apk" -print
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheWarden-Android-APK
+          path: extracted/**/build/outputs/apk/release/*.apk
+          if-no-files-found: error
       - name: Find Gradle project
         run: |
           find extracted -name gradlew -o -name build.gradle -o -name build.gradle.kts
