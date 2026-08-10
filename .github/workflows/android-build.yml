@@ -18,8 +18,9 @@ jobs:
         run: |
           rm -rf extracted
           unzip -q TheWarden_Android_cloud_preview.zip -d extracted
-          echo "Top-level project folders:"
-          find extracted -mindepth 1 -maxdepth 2 -type d | sort | head -50
+
+          echo "=== Project contents ==="
+          find extracted -maxdepth 4 -type f | sort | head -100
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -47,59 +48,117 @@ jobs:
       - name: Locate Android project
         run: |
           SETTINGS=$(find extracted -name settings.gradle -o -name settings.gradle.kts | head -1)
+
           if [ -z "$SETTINGS" ]; then
             echo "ERROR: No settings.gradle found"
             exit 1
           fi
-          PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project dir: $PROJECT_DIR"
-          find "$PROJECT_DIR" -maxdepth 2 -type f | sort | head -50
 
-      - name: Repair launcher icons
+          PROJECT_DIR=$(dirname "$SETTINGS")
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Android project:"
+          echo "$PROJECT_DIR"
+
+      - name: Verify launcher icons
         env:
           PROJECT_DIR: ${{ env.PROJECT_DIR }}
         run: |
           python3 -m pip install --quiet pillow
+
           python3 - <<'PY'
           import os
           from pathlib import Path
-          from PIL import Image, ImageDraw
+          from PIL import Image
 
           project = Path(os.environ["PROJECT_DIR"])
           res = project / "app" / "src" / "main" / "res"
 
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
-
-          def make_icon(size: int) -> Image.Image:
-              img = Image.new("RGBA", (size, size), (20, 20, 20, 255))
-              draw = ImageDraw.Draw(img)
-              pad = size // 6
-              draw.ellipse((pad, pad, size - pad, size - pad), fill=(90, 160, 255, 255))
-              inner = size // 3
-              draw.ellipse((inner, inner, size - inner, size - inner), fill=(20, 20, 20, 255))
-              return img
-
-          for folder, px in sizes.items():
-              for name in ("ic_launcher.png", "ic_launcher_round.png"):
-                  target = res / folder / name
-                  target.parent.mkdir(parents=True, exist_ok=True)
-                  make_icon(px).save(target, "PNG")
-                  print("Wrote", target)
+          for p in res.glob("**/ic_launcher*.png"):
+              try:
+                  img = Image.open(p)
+                  img.verify()
+                  print("VALID:", p)
+              except Exception as e:
+                  print("INVALID:", p, e)
           PY
 
-      - name: Build APK
+      - name: Show CMake configuration
+        env:
+          PROJECT_DIR: ${{ env.PROJECT_DIR }}
         run: |
-          gradle --no-daemon --stacktrace -p "$PROJECT_DIR" assembleRelease
+          echo "=== CMakeLists.txt ==="
+
+          if [ -f "$PROJECT_DIR/app/src/main/cpp/CMakeLists.txt" ]; then
+            cat "$PROJECT_DIR/app/src/main/cpp/CMakeLists.txt"
+          else
+            echo "CMakeLists.txt not found"
+          fi
+
+          echo "=== Gradle files ==="
+
+          find "$PROJECT_DIR" \
+            \( -name "build.gradle" -o -name "build.gradle.kts" -o -name "gradle.properties" \) \
+            -type f \
+            -print
+
+      - name: Build APK
+        id: build_apk
+        continue-on-error: true
+        run: |
+          gradle --no-daemon --stacktrace \
+            -p "$PROJECT_DIR" \
+            assembleRelease
+
+      - name: Diagnose CMake
+        if: always()
+        env:
+          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "========================================"
+          echo "CMAKE ERROR LOGS"
+          echo "========================================"
+
+          find "$PROJECT_DIR" \
+            -name "CMakeError.log" \
+            -type f \
+            -print \
+            -exec sh -c 'echo "===== $1 ====="; cat "$1"' _ {} \; \
+            || true
+
+          echo "========================================"
+          echo "CMAKE OUTPUT LOGS"
+          echo "========================================"
+
+          find "$PROJECT_DIR" \
+            -name "CMakeOutput.log" \
+            -type f \
+            -print \
+            -exec sh -c 'echo "===== $1 ====="; tail -300 "$1"' _ {} \; \
+            || true
+
+          echo "========================================"
+          echo "CMAKE CACHE"
+          echo "========================================"
+
+          find "$PROJECT_DIR" \
+            -name "CMakeCache.txt" \
+            -type f \
+            -print \
+            -exec sh -c 'echo "===== $1 ====="; grep -E "CMAKE_(C|CXX|MAKE|ANDROID)|ANDROID_(ABI|NDK|PLATFORM)" "$1" || true' _ {} \; \
+            || true
+
+      - name: Stop if build failed
+        if: steps.build_apk.outcome == 'failure'
+        run: |
+          echo "Android APK build failed."
+          echo "The CMake diagnostics above contain the actual native build error."
+          exit 1
 
       - name: Find APK
         run: |
+          echo "=== APK FILES ==="
           find extracted -type f -name "*.apk" -print
 
       - name: Upload APK
