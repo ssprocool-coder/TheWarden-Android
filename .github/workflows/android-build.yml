@@ -17,7 +17,7 @@ jobs:
       - name: Extract project
         run: |
           rm -rf extracted
-          unzip -q TheWarden_Android_cloud_preview.zip -d extracted
+          unzip -q TheWarden_Android_fixed.zip -d extracted
 
           echo "=== Project contents ==="
           find extracted -maxdepth 4 -type f | sort | head -100
