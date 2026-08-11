@@ -61,6 +61,49 @@ jobs:
           echo "Android project:"
           echo "$PROJECT_DIR"
 
+      - name: Fix C++ standard for Android NDK
+        env:
+          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "=== Searching for C++23 configuration ==="
+
+          grep -RIn \
+            --exclude-dir=.cxx \
+            --exclude-dir=.gradle \
+            -E 'c\+\+23|CMAKE_CXX_STANDARD[^0-9]*23' \
+            "$PROJECT_DIR" || true
+
+          echo "=== Replacing C++23 with C++20 ==="
+
+          find "$PROJECT_DIR" \
+            -type f \
+            \( \
+              -name "*.cmake" \
+              -o -name "CMakeLists.txt" \
+              -o -name "*.gradle" \
+              -o -name "*.gradle.kts" \
+              -o -name "gradle.properties" \
+              -o -name "*.txt" \
+            \) \
+            -exec sed -i \
+              -e 's/-std=c++23/-std=c++20/g' \
+              -e 's/-std=gnu++23/-std=gnu++20/g' \
+              -e 's/CMAKE_CXX_STANDARD[[:space:]]*23/CMAKE_CXX_STANDARD 20/g' \
+              {} \;
+
+          echo "=== Verify no C++23 build flags remain ==="
+
+          if grep -RIn \
+            --exclude-dir=.cxx \
+            --exclude-dir=.gradle \
+            -E 'c\+\+23|CMAKE_CXX_STANDARD[^0-9]*23' \
+            "$PROJECT_DIR"; then
+            echo "ERROR: C++23 configuration still exists."
+            exit 1
+          else
+            echo "C++23 configuration removed successfully."
+          fi
+
       - name: Verify launcher icons
         env:
           PROJECT_DIR: ${{ env.PROJECT_DIR }}
@@ -84,24 +127,24 @@ jobs:
                   print("INVALID:", p, e)
           PY
 
-      - name: Show CMake configuration
+      - name: Show final CMake configuration
         env:
           PROJECT_DIR: ${{ env.PROJECT_DIR }}
         run: |
-          echo "=== CMakeLists.txt ==="
-
-          if [ -f "$PROJECT_DIR/app/src/main/cpp/CMakeLists.txt" ]; then
-            cat "$PROJECT_DIR/app/src/main/cpp/CMakeLists.txt"
-          else
-            echo "CMakeLists.txt not found"
-          fi
-
-          echo "=== Gradle files ==="
+          echo "=== Final CMakeLists.txt ==="
 
           find "$PROJECT_DIR" \
-            \( -name "build.gradle" -o -name "build.gradle.kts" -o -name "gradle.properties" \) \
+            -name "CMakeLists.txt" \
             -type f \
-            -print
+            -print \
+            -exec sh -c 'echo "===== $1 ====="; cat "$1"' _ {} \;
+
+          echo "=== Final C++ flags ==="
+
+          grep -RIn \
+            --exclude-dir=.cxx \
+            -E 'CMAKE_CXX_STANDARD|CXX_STANDARD|-std=c\+\+|CMAKE_CXX_FLAGS' \
+            "$PROJECT_DIR" || true
 
       - name: Build APK
         id: build_apk
@@ -153,7 +196,7 @@ jobs:
         if: steps.build_apk.outcome == 'failure'
         run: |
           echo "Android APK build failed."
-          echo "The CMake diagnostics above contain the actual native build error."
+          echo "See the CMake diagnostics above."
           exit 1
 
       - name: Find APK
