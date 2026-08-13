@@ -1,307 +1,260 @@
-name: TheWarden Android Build
+name: The Warden - Android APK
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_COMPILE_SDK: "33"
+  ANDROID_BUILD_TOOLS: "33.0.2"
+  ANDROID_NDK_VERSION: "25.2.9519653"
+  CMAKE_VERSION: "3.22.1"
+  JAVA_VERSION: "17"
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+  build-apk:
+    name: Build The Warden ARM64 APK
+    runs-on: ubuntu-latest
 
     steps:
+
+      # ------------------------------------------------------------
+      # 1. Checkout repository
+      # ------------------------------------------------------------
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Android project
-        run: |
-          rm -rf extracted
-
-          if [ ! -f "TheWarden_Android_fixed.zip" ]; then
-            echo "ERROR: TheWarden_Android_fixed.zip not found."
-            exit 1
-          fi
-
-          unzip -q "TheWarden_Android_fixed.zip" -d extracted
-
-          echo "=== Extracted project ==="
-          find extracted -maxdepth 4 -type f | sort | head -120
-
-      - name: Setup Java
-        uses: actions/setup-java@v5
+      # ------------------------------------------------------------
+      # 2. Install Java 17
+      # ------------------------------------------------------------
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
+      # ------------------------------------------------------------
+      # 3. Setup Android SDK
+      # ------------------------------------------------------------
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK / NDK / CMake
-        run: |
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "ndk;26.3.11579264" \
-            "cmake;3.22.1"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: android-actions/setup-android@v4
         with:
-          gradle-version: "8.6"
+          packages: ""
 
-      - name: Locate Android project
+      # ------------------------------------------------------------
+      # 4. Install exact Android SDK / NDK / CMake versions
+      # ------------------------------------------------------------
+      - name: Install Android SDK components
+        shell: bash
         run: |
-          SETTINGS=$(find extracted \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -print -quit)
+          set -euo pipefail
 
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: No settings.gradle/settings.gradle.kts found."
+          yes | sdkmanager --licenses >/dev/null || true
+
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
+
+          yes | sdkmanager --licenses >/dev/null || true
+
+      # ------------------------------------------------------------
+      # 5. Print build environment
+      # ------------------------------------------------------------
+      - name: Show build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Java:"
+          java -version
+
+          echo
+          echo "Gradle:"
+          cd android
+          ./gradlew --version
+
+          echo
+          echo "ANDROID_SDK_ROOT:"
+          echo "${ANDROID_SDK_ROOT}"
+
+          echo
+          echo "Installed SDK packages:"
+          sdkmanager --list_installed | grep -E \
+            "platform-tools|platforms;android-33|build-tools;33.0.2|ndk;25.2.9519653|cmake;3.22.1" \
+            || true
+
+      # ------------------------------------------------------------
+      # 6. Verify required Android project files
+      # ------------------------------------------------------------
+      - name: Verify Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -f android/gradlew
+          test -f android/settings.gradle
+          test -f android/build.gradle
+          test -f android/app/build.gradle
+          test -f android/app/src/main/AndroidManifest.xml
+
+          if [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "ERROR: gradle-wrapper.jar is missing"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "Android project structure looks valid."
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Android project:"
-          echo "$PROJECT_DIR"
-
-      - name: Force Android C++20
-        env:
-          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+      # ------------------------------------------------------------
+      # 7. Verify native build files
+      # ------------------------------------------------------------
+      - name: Verify native build files
+        shell: bash
         run: |
-          echo "=== Before C++ standard repair ==="
+          set -euo pipefail
 
-          grep -RIn \
-            --exclude-dir=.cxx \
-            --exclude-dir=.gradle \
-            -E 'c\+\+23|gnu\+\+23|CMAKE_CXX_STANDARD[^0-9]*23' \
-            "$PROJECT_DIR" || true
-
-          echo "=== Replacing C++23 with C++20 ==="
-
-          find "$PROJECT_DIR" -type f \
-            \( \
-              -name "CMakeLists.txt" \
-              -o -name "*.cmake" \
-              -o -name "*.gradle" \
-              -o -name "*.gradle.kts" \
-              -o -name "gradle.properties" \
-            \) \
-            -exec sed -i \
-              -e 's/-std=c++23/-std=c++20/g' \
-              -e 's/-std=gnu++23/-std=gnu++20/g' \
-              -e 's/CMAKE_CXX_STANDARD[[:space:]]*23/CMAKE_CXX_STANDARD 20/g' \
-              {} \;
-
-          echo "=== Remaining C++23 references ==="
-
-          if grep -RIn \
-            --exclude-dir=.cxx \
-            --exclude-dir=.gradle \
-            -E 'c\+\+23|gnu\+\+23|CMAKE_CXX_STANDARD[^0-9]*23' \
-            "$PROJECT_DIR"; then
-            echo "ERROR: C++23 configuration still exists."
+          if [ ! -f CMakeLists.txt ] && [ ! -f android/app/src/main/cpp/CMakeLists.txt ]; then
+            echo "ERROR: No CMakeLists.txt found."
             exit 1
           fi
 
-          echo "C++20 configuration confirmed."
+          echo "CMake files found."
 
-      - name: Restore missing native dependencies
-        env:
-          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+      # ------------------------------------------------------------
+      # 8. Make Gradle executable
+      # ------------------------------------------------------------
+      - name: Make Gradle executable
+        shell: bash
         run: |
-          THIRD_PARTY="$PROJECT_DIR/app/src/main/cpp/third_party"
+          chmod +x android/gradlew
 
-          mkdir -p "$THIRD_PARTY"
-
-          echo "=== Third-party directory ==="
-          ls -la "$THIRD_PARTY" || true
-
-          echo "=== Restoring Assimp ==="
-
-          if [ ! -f "$THIRD_PARTY/assimp/CMakeLists.txt" ]; then
-            rm -rf "$THIRD_PARTY/assimp"
-
-            git clone \
-              --depth 1 \
-              --branch v5.4.1 \
-              https://github.com/assimp/assimp.git \
-              "$THIRD_PARTY/assimp"
-          fi
-
-          echo "=== Restoring FreeType ==="
-
-          if [ ! -f "$THIRD_PARTY/freetype/CMakeLists.txt" ]; then
-            rm -rf "$THIRD_PARTY/freetype"
-
-            git clone \
-              --depth 1 \
-              --branch VER-2-13-2 \
-              https://gitlab.freedesktop.org/freetype/freetype.git \
-              "$THIRD_PARTY/freetype"
-          fi
-
-          echo "=== Verifying dependencies ==="
-
-          test -f "$THIRD_PARTY/assimp/CMakeLists.txt"
-          test -f "$THIRD_PARTY/freetype/CMakeLists.txt"
-
-          echo "Assimp OK:"
-          git -C "$THIRD_PARTY/assimp" rev-parse --short HEAD
-
-          echo "FreeType OK:"
-          git -C "$THIRD_PARTY/freetype" rev-parse --short HEAD
-
-      - name: Configure dependency options
-        env:
-          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+      # ------------------------------------------------------------
+      # 9. Clean previous outputs
+      # ------------------------------------------------------------
+      - name: Clean project
+        working-directory: android
+        shell: bash
         run: |
-          THIRD_PARTY="$PROJECT_DIR/app/src/main/cpp/third_party"
+          set -euo pipefail
+          ./gradlew clean --no-daemon --stacktrace
 
-          echo "=== Dependency directories ==="
-          find "$THIRD_PARTY" \
-            -maxdepth 2 \
-            -type f \
-            \( -name "CMakeLists.txt" -o -name "*.h" \) \
-            | head -120
-
-      - name: Verify launcher resources
-        env:
-          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+      # ------------------------------------------------------------
+      # 10. Check Gradle tasks
+      # ------------------------------------------------------------
+      - name: Verify Gradle configuration
+        working-directory: android
+        shell: bash
         run: |
-          python3 -m pip install --quiet pillow
+          set -euo pipefail
+          ./gradlew tasks --no-daemon --stacktrace
 
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          from PIL import Image
-
-          project = Path(os.environ["PROJECT_DIR"])
-          res = project / "app" / "src" / "main" / "res"
-
-          bad = False
-
-          for p in res.glob("**/ic_launcher*.png"):
-              try:
-                  with Image.open(p) as img:
-                      img.verify()
-                  print("VALID:", p)
-              except Exception as exc:
-                  print("INVALID:", p, exc)
-                  bad = True
-
-          if bad:
-              raise SystemExit("Invalid launcher PNG detected.")
-          PY
-
-      - name: Show final native configuration
+      # ------------------------------------------------------------
+      # 11. Build ARM64 debug APK
+      # ------------------------------------------------------------
+      - name: Build ARM64 Debug APK
+        working-directory: android
+        shell: bash
         env:
-          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/25.2.9519653
         run: |
-          echo "=== CMakeLists.txt ==="
+          set -euo pipefail
 
-          cat "$PROJECT_DIR/app/src/main/cpp/CMakeLists.txt"
-
-          echo "=== C++ flags ==="
-
-          grep -RIn \
-            --exclude-dir=.cxx \
-            --exclude-dir=.gradle \
-            -E 'CMAKE_CXX_STANDARD|CXX_STANDARD|-std=c\+\+|CMAKE_CXX_FLAGS' \
-            "$PROJECT_DIR" || true
-
-      - name: Clean native build cache
-        env:
-          PROJECT_DIR: ${{ env.PROJECT_DIR }}
-        run: |
-          rm -rf "$PROJECT_DIR/app/.cxx"
-          rm -rf "$PROJECT_DIR/app/build"
-
-      - name: Build release APK
-        id: build_apk
-        continue-on-error: true
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
-        run: |
-          gradle \
+          ./gradlew \
+            assembleDebug \
             --no-daemon \
             --stacktrace \
-            --info \
-            -p "$PROJECT_DIR" \
-            assembleRelease
+            --info
 
-      - name: Diagnose native build
-        if: always()
-        env:
-          PROJECT_DIR: ${{ env.PROJECT_DIR }}
+      # ------------------------------------------------------------
+      # 12. Find generated APK
+      # ------------------------------------------------------------
+      - name: Locate APK
+        shell: bash
         run: |
-          echo "========================================"
-          echo "CMAKE ERROR LOGS"
-          echo "========================================"
+          set -euo pipefail
 
-          find "$PROJECT_DIR" \
-            -name "CMakeError.log" \
-            -type f \
-            -print \
-            -exec sh -c 'echo "===== $1 ====="; cat "$1"' _ {} \; \
-            || true
+          echo "Searching for APK files..."
 
-          echo "========================================"
-          echo "CMAKE OUTPUT LOGS"
-          echo "========================================"
-
-          find "$PROJECT_DIR" \
-            -name "CMakeOutput.log" \
-            -type f \
-            -print \
-            -exec sh -c 'echo "===== $1 ====="; tail -300 "$1"' _ {} \; \
-            || true
-
-          echo "========================================"
-          echo "APK SEARCH"
-          echo "========================================"
-
-          find "$PROJECT_DIR" \
+          find android/app/build/outputs \
             -type f \
             -name "*.apk" \
-            -print \
-            || true
+            -print
 
-      - name: Stop if APK build failed
-        if: steps.build_apk.outcome == 'failure'
-        run: |
-          echo "Android release APK build failed."
-          exit 1
-
-      - name: Verify APK exists
-        run: |
-          APK_COUNT=$(find "$PROJECT_DIR" \
+          APK_COUNT=$(find android/app/build/outputs \
             -type f \
-            -path "*/build/outputs/apk/release/*.apk" \
-            | wc -l)
+            -name "*.apk" | wc -l)
+
+          if [ "$APK_COUNT" -eq 0 ]; then
+            echo "ERROR: No APK was generated."
+            exit 1
+          fi
 
           echo "APK count: $APK_COUNT"
 
-          if [ "$APK_COUNT" -eq 0 ]; then
-            echo "ERROR: No release APK was produced."
+      # ------------------------------------------------------------
+      # 13. Verify APK file
+      # ------------------------------------------------------------
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: Expected APK not found:"
+            echo "$APK"
+
+            echo
+            echo "Available APK files:"
+            find android/app/build/outputs \
+              -type f \
+              -name "*.apk" \
+              -print
+
             exit 1
           fi
 
-          find "$PROJECT_DIR" \
-            -type f \
-            -path "*/build/outputs/apk/release/*.apk" \
-            -print
+          echo "APK found:"
+          ls -lh "$APK"
 
-      - name: Upload release APK
+          echo
+          echo "APK SHA-256:"
+          sha256sum "$APK"
+
+      # ------------------------------------------------------------
+      # 14. Upload APK
+      # ------------------------------------------------------------
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TheWarden-Android-APK
-          path: |
-            extracted/**/build/outputs/apk/release/*.apk
+          name: TheWarden-ARM64-Debug-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # ------------------------------------------------------------
+      # 15. Upload native build logs if build failed
+      # ------------------------------------------------------------
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheWarden-Build-Logs
+          path: |
+            android/app/build/outputs/**
+            android/.gradle/**
+            android/app/.cxx/**
+          if-no-files-found: ignore
+          retention-days: 7
