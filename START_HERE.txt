@@ -1,0 +1,13 @@
+THE WARDEN - get your APK using GitHub (no PC tools needed)
+
+1. Make a free account at github.com and create a NEW repository (any name).
+2. Upload the CONTENTS of this folder (CMakeLists.txt, src, include, android,
+   .github, assets ...) to the repository ROOT - not inside another folder.
+   Important: upload the hidden ".github" folder too. On a phone, the easiest
+   way is to use the "Add file > Upload files" page on github.com in desktop-site mode.
+3. Open the Actions tab -> "Build APK" -> wait about 10 minutes for the green tick.
+   (If it did not start: Actions -> Build APK -> Run workflow.)
+4. Open the finished run, scroll to Artifacts, download TheWarden-debug-apk.
+5. Unzip it and install app-debug.apk on your phone (allow "install unknown apps").
+
+If the build shows a red X, open it, copy the red error text and send it to me.

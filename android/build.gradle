@@ -1,0 +1,9 @@
+plugins {
+    id 'com.android.application' version '8.1.1' apply false
+}
+
+// Keep the root project intentionally small. The Android app module owns the
+// native/CMake configuration.
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}
