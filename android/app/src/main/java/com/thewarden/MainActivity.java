@@ -11,12 +11,20 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private GameSurfaceView mSurfaceView;
     private RenderThread     mRenderThread;
-    private boolean          mNativeReady = false;
+    private volatile boolean mNativeReady = false;
+    private boolean          mActivityResumed = false;
+    private Surface          mSurface;
+    private int              mSurfaceWidth;
+    private int              mSurfaceHeight;
 
     static {
         System.loadLibrary("thewarden");
@@ -57,18 +65,41 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     @Override protected void onResume() {
         super.onResume();
-        if (mNativeReady) nativeResume();
-        if (mRenderThread != null) mRenderThread.setRunning(true);
+        mActivityResumed = true;
+        if (mNativeReady && mRenderThread != null) {
+            mRenderThread.runAndWait(() -> nativeResume());
+            if (mSurface != null) {
+                final Surface surface = mSurface;
+                final int width = mSurfaceWidth;
+                final int height = mSurfaceHeight;
+                mRenderThread.runAndWait(() -> nativeSurfaceChanged(surface, width, height));
+                mRenderThread.setRendering(true);
+            }
+        }
     }
 
     @Override protected void onPause() {
-        if (mNativeReady) nativePause();
-        if (mRenderThread != null) mRenderThread.setRunning(false);
+        mActivityResumed = false;
+        if (mNativeReady && mRenderThread != null) mRenderThread.pauseEngine();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
-        if (mNativeReady) { nativeDestroy(); mNativeReady = false; }
+        if (mRenderThread != null) {
+            if (mNativeReady) {
+                mRenderThread.setRendering(false);
+                mRenderThread.runAndWait(() -> nativeDestroy());
+                mNativeReady = false;
+            }
+            mRenderThread.stopThread();
+            try {
+                mRenderThread.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while stopping native render thread", e);
+            }
+            mRenderThread = null;
+        }
         super.onDestroy();
     }
 
@@ -78,33 +109,32 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (!mNativeReady) {
-            // First-time initialisation: build EGL display + context + surface.
-            nativeInit(holder.getSurface(), getAssets(), width, height);
-            mNativeReady = true;
-        } else {
-            // Surface was recreated after a pause/resume cycle (or orientation
-            // change).  Recreate only the EGL window surface; the context and all
-            // GPU resources remain intact.
-            nativeSurfaceChanged(holder.getSurface(), width, height);
-        }
+        mSurface = holder.getSurface();
+        mSurfaceWidth = width;
+        mSurfaceHeight = height;
         if (mRenderThread == null) {
             mRenderThread = new RenderThread();
             mRenderThread.start();
         }
-        mRenderThread.setRunning(true);
+
+        if (!mNativeReady) {
+            final Surface surface = mSurface;
+            mRenderThread.runAndWait(() -> nativeInit(surface, getAssets(), width, height));
+            mNativeReady = true;
+        } else {
+            final Surface surface = mSurface;
+            mRenderThread.setRendering(false);
+            mRenderThread.runAndWait(() -> nativeSurfaceChanged(surface, width, height));
+        }
+        if (mActivityResumed) {
+            mRenderThread.setRendering(true);
+        }
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        // Stop rendering first, then let the Surface be destroyed.
-        // Engine.pause() detaches EGL from the surface so Android can safely
-        // release the native window.
-        if (mRenderThread != null) {
-            mRenderThread.setRunning(false);
-            try { mRenderThread.join(2000); } catch (InterruptedException ignored) {}
-            mRenderThread = null;
-        }
+        mSurface = null;
+        if (mNativeReady && mRenderThread != null) mRenderThread.pauseEngine();
     }
 
     // ── Inner: SurfaceView ────────────────────────────────────────────────────
@@ -128,16 +158,20 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
                 case MotionEvent.ACTION_POINTER_DOWN:
-                    nativeTouchDown(pId, px, py);
+                    mRenderThread.post(() -> nativeTouchDown(pId, px, py));
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    for (int i = 0; i < e.getPointerCount(); i++)
-                        nativeTouchMove(e.getPointerId(i), e.getX(i), e.getY(i));
+                    for (int i = 0; i < e.getPointerCount(); i++) {
+                        final int moveId = e.getPointerId(i);
+                        final float moveX = e.getX(i);
+                        final float moveY = e.getY(i);
+                        mRenderThread.post(() -> nativeTouchMove(moveId, moveX, moveY));
+                    }
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    nativeTouchUp(pId, px, py);
+                    mRenderThread.post(() -> nativeTouchUp(pId, px, py));
                     break;
             }
             return true;
@@ -146,15 +180,75 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     // ── Inner: RenderThread ───────────────────────────────────────────────────
     private static class RenderThread extends Thread {
-        private volatile boolean mRunning = false;
+        private final BlockingQueue<Runnable> mCommands = new LinkedBlockingQueue<>();
+        private volatile boolean mRendering = false;
+        private volatile boolean mStopping = false;
 
-        void setRunning(boolean r) { mRunning = r; }
+        void setRendering(boolean rendering) {
+            mRendering = rendering;
+            if (rendering) mCommands.offer(() -> {});
+        }
+
+        void post(Runnable command) {
+            if (!mStopping) mCommands.offer(command);
+        }
+
+        void runAndWait(Runnable command) {
+            if (mStopping) throw new IllegalStateException("Native render thread is stopping");
+            CountDownLatch completed = new CountDownLatch(1);
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            mCommands.offer(() -> {
+                try {
+                    command.run();
+                } catch (Throwable t) {
+                    failure.set(t);
+                } finally {
+                    completed.countDown();
+                }
+            });
+
+            boolean interrupted = false;
+            while (true) {
+                try {
+                    completed.await();
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            Throwable error = failure.get();
+            if (error != null) throw new IllegalStateException("Native render-thread command failed", error);
+        }
+
+        void pauseEngine() {
+            setRendering(false);
+            runAndWait(() -> nativePause());
+        }
+
+        void stopThread() {
+            mRendering = false;
+            mStopping = true;
+            mCommands.offer(() -> {});
+        }
 
         @Override
         public void run() {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
-            while (mRunning) {
-                nativeStep();
+            while (!mStopping) {
+                if (!mRendering) {
+                    try {
+                        mCommands.take().run();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    continue;
+                }
+
+                Runnable command;
+                while ((command = mCommands.poll()) != null) command.run();
+                if (mRendering && !mStopping) nativeStep();
             }
         }
     }
