@@ -1,4 +1,5 @@
 #pragma once
+#include "Math.h"
 #include <memory>
 #include <string>
 #include <functional>
@@ -76,6 +77,13 @@ private:
     GamePhase    m_phase   = GamePhase::MAIN_MENU;
     EngineConfig m_cfg;
     bool         m_running = false;
+    bool         m_chaseAudioActive = false;
+    int          m_lastGrannyAudioState = -1;
+    float        m_grannyStepAudioTimer = 0.0f;
+    float        m_ambientAudioTimer = 0.0f;
+    bool         m_nextAmbientCreak = true;
+    vec3         m_lastGrannyAudioPosition;
+    bool         m_hasGrannyAudioPosition = false;
 };
 
 } // namespace TheWarden

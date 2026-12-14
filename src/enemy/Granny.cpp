@@ -175,37 +175,50 @@ void Granny::updateSearch(float dt) {
 
 // ── Render — draw Granny as a simple humanoid ─────────────────────────────────
 void Granny::render() {
-    // Body color — old dark grey
     vec4 bodyColor  = {0.25f, 0.22f, 0.20f, 1.0f};
     vec4 headColor  = {0.72f, 0.58f, 0.48f, 1.0f};
     vec4 batColor   = {0.45f, 0.28f, 0.10f, 1.0f};
 
     float baseY = m_pos.y;
+    const mat4 facing = mat4::translate(m_pos.x, baseY, m_pos.z) * mat4::rotateY(m_yaw);
+    g_renderer.setMaterial("textures/characters");
 
-    // Torso
-    vec3 torsoPos = {m_pos.x, baseY + 0.9f, m_pos.z};
-    g_renderer.drawBox(torsoPos, {0.45f, 0.7f, 0.3f}, bodyColor);
+    if (!g_renderer.drawModel("granny_body", facing, {1, 1, 1, 1})) {
+        g_renderer.clearMaterial();
+        g_renderer.drawBox({m_pos.x, baseY + 0.9f, m_pos.z}, {0.45f, 0.7f, 0.3f}, bodyColor);
+        g_renderer.drawBox({m_pos.x, baseY + 1.55f, m_pos.z}, {0.3f, 0.3f, 0.3f}, headColor);
+        g_renderer.setMaterial("textures/characters");
+    }
 
-    // Head
-    vec3 headPos = {m_pos.x, baseY + 1.55f, m_pos.z};
-    g_renderer.drawBox(headPos, {0.3f, 0.3f, 0.3f}, headColor);
+    const mat4 leftLeg = facing * mat4::translate(-0.12f, 0.65f, 0.0f) *
+                         mat4::scale(1.6f, 1.3f, 1.6f);
+    const mat4 rightLeg = facing * mat4::translate(0.12f, 0.65f, 0.0f) *
+                          mat4::scale(1.6f, 1.3f, 1.6f);
+    if (!g_renderer.drawModel("granny_leg", leftLeg, {1, 1, 1, 1}))
+        g_renderer.drawBox({m_pos.x-0.12f, baseY+0.35f, m_pos.z}, {0.18f, 0.7f, 0.18f}, bodyColor);
+    if (!g_renderer.drawModel("granny_leg", rightLeg, {1, 1, 1, 1}))
+        g_renderer.drawBox({m_pos.x+0.12f, baseY+0.35f, m_pos.z}, {0.18f, 0.7f, 0.18f}, bodyColor);
 
-    // Left leg
-    g_renderer.drawBox({m_pos.x-0.12f, baseY+0.35f, m_pos.z}, {0.18f, 0.7f, 0.18f}, bodyColor);
-    // Right leg
-    g_renderer.drawBox({m_pos.x+0.12f, baseY+0.35f, m_pos.z}, {0.18f, 0.7f, 0.18f}, bodyColor);
-
-    // Left arm
-    g_renderer.drawBox({m_pos.x-0.32f, baseY+0.9f, m_pos.z}, {0.15f, 0.6f, 0.15f}, bodyColor);
-
-    // Right arm + bat
     float batSwing = m_batSwingTimer > 0 ? -0.5f : 0.0f;
     vec3 armR = {m_pos.x+0.32f, baseY + 0.9f + batSwing, m_pos.z};
-    g_renderer.drawBox(armR, {0.15f, 0.6f, 0.15f}, bodyColor);
+    const mat4 armLeft = facing * mat4::translate(-0.32f, 1.25f, 0.0f) *
+                         mat4::scale(1.5f, 1.5f, 1.5f);
+    const mat4 armRight = facing * mat4::translate(0.32f, 1.25f + batSwing, 0.0f) *
+                          mat4::scale(1.5f, 1.5f, 1.5f);
+    if (!g_renderer.drawModel("granny_arm", armLeft, {1, 1, 1, 1}))
+        g_renderer.drawBox({m_pos.x-0.32f, baseY+0.9f, m_pos.z}, {0.15f, 0.6f, 0.15f}, bodyColor);
+    if (!g_renderer.drawModel("granny_arm", armRight, {1, 1, 1, 1}))
+        g_renderer.drawBox(armR, {0.15f, 0.6f, 0.15f}, bodyColor);
 
-    // Bat (extends from right hand)
     vec3 batPos = {m_pos.x+0.4f, baseY + 0.5f + batSwing, m_pos.z};
-    g_renderer.drawBox(batPos, {0.08f, 0.75f, 0.08f}, batColor);
+    g_renderer.clearMaterial();
+    g_renderer.setMaterial("textures/wood_dark");
+    const mat4 batTransform = facing * mat4::translate(0.4f, 0.55f + batSwing, 0.05f) *
+                              mat4::rotateY(1.5707963f) *
+                              mat4::scale(1.0f, 1.0f, 1.0f);
+    if (!g_renderer.drawModel("bat", batTransform, {1, 1, 1, 1}))
+        g_renderer.drawBox(batPos, {0.08f, 0.75f, 0.08f}, batColor);
+    g_renderer.clearMaterial();
 }
 
 std::string Granny::getStateStr() const {

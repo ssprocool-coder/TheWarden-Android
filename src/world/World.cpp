@@ -2,6 +2,7 @@
 #include "Renderer.h"
 #include "Logger.h"
 #include "GameState.h"
+#include "AudioManager.h"
 #include <cmath>
 
 namespace TheWarden {
@@ -14,7 +15,12 @@ void Door::update(float dt) {
 }
 
 void Door::tryOpen(bool hasKey) {
-    if (locked && !hasKey) return;
+    if (locked && !hasKey) {
+        AudioManager::get().playSound(SoundID::SFX_DOOR_LOCKED, 0.8f);
+        return;
+    }
+    AudioManager::get().playSound(SoundID::SFX_DOOR_OPEN, 0.8f);
+    AudioManager::get().playSound(SoundID::SFX_DOOR_CREAK, 0.7f);
     locked = false;
     open   = true;
 }
@@ -36,6 +42,7 @@ World::~World() = default;
 void World::build() {
     buildMainSchool();
     buildUndergroundBase();
+    for (auto& room : rooms) addFurniture(*room);
     LOGI("World built: %zu rooms, %zu doors", rooms.size(), doors.size());
 }
 
@@ -165,7 +172,12 @@ void World::update(float dt) {
 
 // ── Render ────────────────────────────────────────────────────────────────────
 void World::render(Renderer& rend) {
+    size_t cellIndex = 0;
     for (auto& r : rooms) {
+        rend.clearLights();
+        for (const auto& light : r->lights)
+            rend.addLight(light.pos, light.color * light.brightness, light.range);
+
         auto& b = r->bounds;
         float cx = (b.min.x+b.max.x)*.5f;
         float cz = (b.min.z+b.max.z)*.5f;
@@ -174,12 +186,52 @@ void World::render(Renderer& rend) {
         float h  = b.max.y - b.min.y;
         float cy = (b.min.y+b.max.y)*.5f;
 
-        // Floor
+        const char* floorTexture = "textures/concrete_floor";
+        const char* wallTexture = "textures/concrete_wall";
+        switch (r->type) {
+        case RoomType::CLASSROOM:
+            floorTexture = "textures/wood_floor";
+            wallTexture = "textures/plaster";
+            break;
+        case RoomType::OFFICE:
+            floorTexture = "textures/wood_dark";
+            wallTexture = "textures/plaster_dark";
+            break;
+        case RoomType::BATHROOM:
+            floorTexture = "textures/tile_floor";
+            wallTexture = "textures/tile_wall";
+            break;
+        case RoomType::STORAGE:
+        case RoomType::GARAGE:
+            wallTexture = "textures/metal_panel";
+            break;
+        case RoomType::OUTDOOR:
+            floorTexture = "textures/grass";
+            wallTexture = "textures/plaster_dark";
+            break;
+        case RoomType::CELL:
+        case RoomType::UNDERGROUND_BASE:
+        case RoomType::PUZZLE_ROOM:
+        case RoomType::COMM_ROOM:
+            floorTexture = "textures/concrete_floor";
+            wallTexture = "textures/concrete_wall";
+            break;
+        default:
+            floorTexture = "textures/tile_floor";
+            wallTexture = "textures/plaster_dark";
+            break;
+        }
+
+        // Room materials repeat by world dimensions so large surfaces stay detailed.
+        rend.setMaterial(floorTexture, std::max(w, d) * 0.18f);
         rend.drawPlane({cx, b.min.y, cz}, {w, d}, r->floorColor);
-        // Ceiling
+        rend.clearMaterial();
+        rend.setMaterial("textures/ceiling", std::max(w, d) * 0.18f);
         rend.drawPlane({cx, b.max.y, cz}, {w, d}, r->ceilColor);
+        rend.clearMaterial();
 
         float wt = 0.25f; // wall thickness
+        rend.setMaterial(wallTexture, std::max(w, h) * 0.18f);
         // North wall
         rend.drawBox({cx, cy, b.max.z+wt*.5f}, {w+wt*2, h, wt}, r->wallColor);
         // South wall
@@ -188,17 +240,66 @@ void World::render(Renderer& rend) {
         rend.drawBox({b.max.x+wt*.5f, cy, cz}, {wt, h, d}, r->wallColor);
         // West wall
         rend.drawBox({b.min.x-wt*.5f, cy, cz}, {wt, h, d}, r->wallColor);
+        rend.clearMaterial();
 
         // Props
         for (auto& p : r->props) {
-            rend.drawBox(p.pos, p.scale, p.color);
+            const mat4 transform = mat4::translate(p.pos.x, p.pos.y, p.pos.z) *
+                                   mat4::scale(p.scale.x, p.scale.y, p.scale.z);
+            const char* propTexture = "textures/wood_dark";
+            if (p.meshType == "terminal" || p.meshType == "locker") propTexture = "textures/rust_metal";
+            else if (p.meshType == "tree") propTexture = "textures/bark";
+            else if (p.meshType == "blackboard") propTexture = "textures/blackboard";
+            else if (p.meshType == "window_pane") propTexture = "textures/window";
+            else if (p.meshType == "toilet" || p.meshType == "sink") propTexture = "textures/tile_wall";
+            else if (p.meshType == "lamp") propTexture = "textures/metal_panel";
+            rend.setMaterial(propTexture);
+            if (!rend.drawModel(p.meshType, transform, p.color))
+                rend.drawBox(p.pos, p.scale, p.color);
+            if (p.meshType == "terminal") {
+                const mat4 screen = transform * mat4::translate(0, 1.12f, 0.23f);
+                rend.setMaterial("textures/metal_panel");
+                rend.drawModel("terminal_screen", screen, {0.55f, 0.85f, 0.55f, 1});
+            }
+            rend.clearMaterial();
+        }
+        if (r->type == RoomType::CELL) {
+            const mat4 bars = mat4::translate(cx, b.min.y, b.min.z + 0.2f);
+            rend.setMaterial("textures/rust_metal");
+            rend.drawModel("cell_bars", bars, {0.72f, 0.72f, 0.76f, 1});
+            rend.clearMaterial();
+            if (cellIndex < GameState::get().students.size() &&
+                !GameState::get().students[cellIndex].rescued) {
+                const mat4 student = mat4::translate(cx, b.min.y, cz + 2.4f);
+                rend.setMaterial("textures/characters");
+                rend.drawModel("student", student, {1, 1, 1, 1});
+                rend.clearMaterial();
+            }
+            ++cellIndex;
         }
     }
 
     // Doors
+    rend.clearLights();
     for (auto& d : doors) {
         vec4 dc = d.locked ? vec4{0.35f,0.22f,0.10f,1} : vec4{0.55f,0.38f,0.18f,1};
-        rend.drawBox(d.pos + vec3{0,1.1f,0}, {1.0f, 2.2f, 0.12f}, dc);
+        const float angle = d.yaw + d.openAngle * 0.0174532925f;
+        const mat4 transform = mat4::translate(d.pos.x, d.pos.y, d.pos.z) *
+                               mat4::rotateY(angle) *
+                               mat4::scale(0.72f, 1.0f, 1.0f);
+        rend.setMaterial("textures/door_wood");
+        if (!rend.drawModel("door_leaf", transform, dc))
+            rend.drawBox(d.pos + vec3{0,1.1f,0}, {1.0f, 2.2f, 0.12f}, dc);
+        rend.clearMaterial();
+    }
+
+    for (auto& p : globalProps) {
+        const mat4 transform = mat4::translate(p.pos.x, p.pos.y, p.pos.z) *
+                               mat4::scale(p.scale.x, p.scale.y, p.scale.z);
+        rend.setMaterial(p.meshType == "tree" ? "textures/bark" : "textures/wood_dark");
+        if (!rend.drawModel(p.meshType, transform, p.color))
+            rend.drawBox(p.pos, p.scale, p.color);
+        rend.clearMaterial();
     }
 }
 
