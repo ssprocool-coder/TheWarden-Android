@@ -8,7 +8,7 @@
 | Android SDK | API 33 | via SDK Manager |
 | Android NDK | 25.2.9519653 | via SDK Manager |
 | CMake | 3.22.1 | via SDK Manager |
-| JDK | 11+ | bundled with Android Studio |
+| JDK | 17 | bundled with Android Studio |
 
 ---
 
@@ -66,7 +66,7 @@ adb install android/app/build/outputs/apk/debug/app-debug.apk
 | Package | com.thewarden |
 | Min SDK | 24 (Android 7.0) |
 | Target SDK | 33 (Android 13) |
-| ABI | arm64-v8a |
+| ABI | arm64-v8a, x86_64 |
 | Renderer | OpenGL ES 3.0 |
 | Audio | OpenSL ES |
 | Engine | Custom C++17 NDK |
