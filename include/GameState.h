@@ -1,20 +1,21 @@
 #pragma once
 
 #include <array>
-#include <string>
 #include <bitset>
 #include <cstddef>
-#include <cstdint>
+#include <string>
 
 namespace TheWarden {
 
-constexpr int NUM_STUDENTS = 10;
-constexpr int NUM_PUZZLES = 15;
-constexpr int NUM_CHAPTERS = 8;
-
-// Inventory item IDs. Order matches the ITEM_NAMES table in MainMenu.cpp and
-// the bit index used in GameState::inventory (std::bitset<32>).
-enum ItemID : int {
+// Inventory item identifiers.  The numeric value is the bit index in
+// GameState::inventory (std::bitset<32>) and the index into the name table in
+// InventoryUI (src/ui/MainMenu.cpp) -- keep the two in the same order.
+//
+// NOTE: this block was missing from the uploaded GameState.h (the file was
+// truncated, which made the project fail to compile).  It was reconstructed
+// from every ItemID / ITEM_COUNT usage in the code base and from the 15-entry
+// ITEM_NAMES table in InventoryUI.
+enum class ItemID : int {
     ITEM_KEY_CELL_BLOCK = 0,
     ITEM_KEY_STORAGE,
     ITEM_KEY_GARAGE,
@@ -29,9 +30,14 @@ enum ItemID : int {
     ITEM_NOTE_A,
     ITEM_NOTE_B,
     ITEM_NOTE_C,
-    ITEM_CIRCUIT_WIRE,
-    ITEM_COUNT
+    ITEM_CIRCUIT_WIRE
 };
+constexpr int ITEM_COUNT = 15;
+static_assert(ITEM_COUNT <= 32, "inventory is a std::bitset<32>");
+
+constexpr int NUM_STUDENTS = 10;
+constexpr int NUM_PUZZLES = 15;
+constexpr int NUM_CHAPTERS = 8;
 
 struct StudentData {
     bool rescued = false;
@@ -51,6 +57,9 @@ class GameState {
 public:
     int currentChapter = 0;
     bool policeCalled = false;
+    float    playTime = 0.0f;       // seconds of gameplay (victory screen)
+    bool     flashlightOn = true;   // toggled from the inventory
+    unsigned pickedMask = 0;      // bit i set = world pickup #i was collected
     bool gateOpen = false;
     bool grannyAlerted = false;
 

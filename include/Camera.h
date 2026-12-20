@@ -10,6 +10,8 @@ public:
     void setPosition(const vec3& pos) { m_pos = pos; }
     void setYaw  (float y) { m_yaw   = y; }
     void setPitch(float p) { m_pitch = p; }
+    float getYaw()   const { return m_yaw; }
+    float getPitch() const { return m_pitch; }
 
     void applyLook(float dyaw, float dpitch);
     void update();

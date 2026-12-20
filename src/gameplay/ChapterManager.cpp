@@ -21,6 +21,7 @@ void ChapterManager::update(float dt) {
 }
 
 void ChapterManager::triggerChapter(int ch) {
+    if (onChapterStart) onChapterStart(ch);
     GameState::get().currentChapter = ch;
     LOGI("Chapter %d triggered", ch);
     switch (ch) {
@@ -57,6 +58,9 @@ void ChapterManager::playChapter1_HomeScene() {
         if (onObjectiveUpdate)
             onObjectiveUpdate("Go to sleep.");
         m_sequencePlaying = false;
+        // There is no bed/sleep interaction object in the world yet, so the
+        // story would stall here forever; continue straight into Chapter 2.
+        triggerChapter(2);
     });
     m_sequencePlaying = true;
 }

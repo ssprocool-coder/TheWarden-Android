@@ -25,6 +25,11 @@ public:
     bool  isDead()     const { return m_health <= 0.0f; }
     bool  isMoving() const;
     bool  isHiding()   const { return m_state == PlayerState::HIDING; }
+    bool  isCrouching() const { return m_state == PlayerState::CROUCHING; }
+    bool  isAirborne()  const { return m_airborne; }
+    bool  isRunning()   const { return m_state == PlayerState::RUNNING; }
+    float currentNoise() const;          // 0..1 how loud the player is right now (stealth)
+    void  setCrouch(bool c) { m_crouchOn = c; }
 
     void  takeDamage(float dmg);
     void  heal(float amount);
@@ -45,6 +50,13 @@ public:
 
     // Footstep callback (for Granny AI hearing)
     std::function<void(vec3, float)> onFootstep;
+    std::function<void()>            onJump;
+    std::function<void(float)>       onLand;      // impact speed
+
+    // Set by the engine: world collision and floor height (stairs).
+    std::function<vec3(const vec3&, const vec3&)> resolveMove;
+    std::function<float(const vec3&)>             groundHeight;
+    float radius = 0.35f;
 
     float eyeHeight = 1.65f;
     float crouchHeight = 0.9f;
@@ -54,6 +66,12 @@ private:
     void applyGravity (float dt);
     void updateCamera ();
     void emitFootstep (float dt);
+
+    // jumping / crouch toggle / head bob
+    bool   m_airborne = false;
+    float  m_jumpY = 0.0f, m_jumpVel = 0.0f;
+    bool   m_crouchOn = false, m_prevCrouchBtn = false, m_prevJumpBtn = false;
+    float  m_bobPhase = 0.0f, m_bobAmt = 0.0f;
 
     Camera m_camera;
     vec3   m_pos;

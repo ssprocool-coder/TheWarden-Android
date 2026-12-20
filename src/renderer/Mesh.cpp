@@ -1,14 +1,54 @@
 #include "Mesh.h"
 #include "Logger.h"
 #include <cmath>
+#include <cstring>
 
 namespace TheWarden {
 
 Mesh::~Mesh() { destroy(); }
 
+Mesh::Mesh(Mesh&& o) noexcept
+    : m_vao(o.m_vao), m_vbo(o.m_vbo), m_ebo(o.m_ebo), m_count(o.m_count) {
+    o.m_vao = o.m_vbo = o.m_ebo = 0;
+    o.m_count = 0;
+}
+
+Mesh& Mesh::operator=(Mesh&& o) noexcept {
+    if (this != &o) {
+        destroy();
+        m_vao = o.m_vao; m_vbo = o.m_vbo; m_ebo = o.m_ebo; m_count = o.m_count;
+        o.m_vao = o.m_vbo = o.m_ebo = 0;
+        o.m_count = 0;
+    }
+    return *this;
+}
+
+bool Mesh::loadWMesh(const std::vector<uint8_t>& b, Mesh& out) {
+    if (b.size() < 12 || std::memcmp(b.data(), "WMS1", 4) != 0) return false;
+    uint32_t nv, ni;
+    std::memcpy(&nv, b.data() + 4, 4); std::memcpy(&ni, b.data() + 8, 4);
+    static_assert(sizeof(Vertex) == 32, "Vertex must be 8 packed floats");
+    const size_t need = 12 + (size_t)nv * sizeof(Vertex) + (size_t)ni * 2;
+    if (nv == 0 || ni == 0 || nv > 65535 || ni % 3 != 0 || b.size() < need) return false;
+    std::vector<Vertex> v(nv);
+    std::memcpy(v.data(), b.data() + 12, (size_t)nv * sizeof(Vertex));
+    std::vector<uint32_t> idx(ni);
+    const uint8_t* ip = b.data() + 12 + (size_t)nv * sizeof(Vertex);
+    for (uint32_t i = 0; i < ni; ++i) {
+        uint16_t k; std::memcpy(&k, ip + (size_t)i * 2, 2);
+        if (k >= nv) return false;
+        idx[i] = k;
+    }
+    out.upload(v, idx);
+    return out.ok();
+}
+
+void Mesh::abandon() { m_vao = m_vbo = m_ebo = 0; m_count = 0; }
+
 void Mesh::upload(const std::vector<Vertex>& verts,
                   const std::vector<uint32_t>& indices) {
     destroy();
+    if (verts.empty() || indices.empty()) { LOGW("Mesh::upload: empty mesh ignored"); return; }
     glGenVertexArrays(1, &m_vao);
     glGenBuffers(1, &m_vbo);
     glGenBuffers(1, &m_ebo);

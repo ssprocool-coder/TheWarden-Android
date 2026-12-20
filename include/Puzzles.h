@@ -17,6 +17,7 @@ public:
     virtual bool  isSolved() const{ return m_solved; }
     virtual const std::string& getHint() const { return m_hint; }
     std::function<void()> onSolve;
+    void forceSolved() { m_solved = true; }   // restore from a save game
 
 protected:
     bool        m_solved = false;

@@ -22,6 +22,7 @@ public:
 
     PuzzleBase* getPuzzle(int idx);
     bool        isSolved (int idx) const;
+    void        markSolved(int idx) { if (idx >= 0 && idx < N && m_puzzles[idx]) m_puzzles[idx]->forceSolved(); }
 
 private:
     PuzzleManager();

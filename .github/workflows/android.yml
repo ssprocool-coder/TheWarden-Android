@@ -1,64 +1,125 @@
-name: Build APK
+name: Android CI
 
-# Runs on every push, and also has a manual "Run workflow" button
-# (GitHub -> Actions -> Build APK -> Run workflow).
 on:
   push:
+    branches: [main, master]
   pull_request:
-  workflow_dispatch:
+    branches: [main, master]
 
 jobs:
-  build-apk:
+  assemble-debug:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # AGP 8.1 + Gradle 8.1 need Java 17
+      # AGP 8.1 + Gradle 8.1 require Java 17
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
+          cache: gradle
 
-      # Installs Android command-line tools and accepts licenses
-      - name: Set up Android SDK
+      # Installs cmdline-tools, sets ANDROID_SDK_ROOT, puts sdkmanager on PATH
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: '15859902'
-          packages: platform-tools
 
-      - name: Install SDK, NDK and CMake
+      # Install every component the build actually needs.
+      # build-tools;33.0.2 — required by compileSdk 33 / AGP 8.1
+      # platforms;android-33 — SDK platform for compileSdk 33
+      # ndk;25.2.9519653    — exact version pinned in app/build.gradle ndkVersion
+      # cmake;3.22.1        — exact version pinned in app/build.gradle cmake.version
+      - name: Install SDK components
         run: |
           sdkmanager --install \
-            "platform-tools" \
             "build-tools;33.0.2" \
             "platforms;android-33" \
             "ndk;25.2.9519653" \
             "cmake;3.22.1"
 
+      # Cache Gradle home to speed up subsequent runs
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
-      - name: Build debug APK
+      - name: Make gradlew executable
+        run: chmod +x android/gradlew
+
+      # AGP reads ndkVersion from build.gradle and finds the NDK at
+      # $ANDROID_SDK_ROOT/ndk/25.2.9519653 (installed above).
+      # ANDROID_NDK_HOME is also set so the CMake toolchain file is found.
+      - name: Assemble Debug APK (arm64-v8a)
         working-directory: android
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/25.2.9519653
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/25.2.9519653
         run: |
-          chmod +x gradlew
-          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/25.2.9519653"
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleDebug \
+            --no-daemon \
+            --stacktrace
 
-      - name: Upload APK
+      # Evidence that the NEW architecture is packaged (fails the build otherwise)
+      - name: Verify APK contents and JNI symbols
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep -E "lib/(arm64-v8a|x86_64)/libthewarden.so"
+          unzip -p "$APK" lib/arm64-v8a/libthewarden.so > /tmp/lib.so
+          nm -D /tmp/lib.so | grep -q Java_com_thewarden_MainActivity_nativeStart
+          nm -D /tmp/lib.so | grep -q Java_com_thewarden_MainActivity_nativeSurfaceDestroyed
+          ! nm -D /tmp/lib.so | grep -q Java_com_thewarden_MainActivity_nativeStep
+
+      - name: Name the APK TheWarden-debug.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/TheWarden-debug.apk
+
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: TheWarden-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: TheWarden-debug-arm64
+          path: android/app/build/outputs/apk/debug/TheWarden-debug.apk
           if-no-files-found: error
+
+  emulator-launch-test:
+    needs: assemble-debug
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { java-version: '17', distribution: 'temurin', cache: gradle }
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager --install "build-tools;33.0.2" "platforms;android-33" "ndk;25.2.9519653" "cmake;3.22.1"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Build, launch on emulator (x86_64, GLES3), screenshot main menu
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon && cd ..
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb logcat -c
+            adb shell am start -n com.thewarden/.MainActivity
+            sleep 15
+            adb exec-out screencap -p > menu.png
+            adb logcat -d -s TheWarden:V AndroidRuntime:E > logcat.txt
+            pip install pillow
+            python3 -c "from PIL import Image; im=Image.open('menu.png').convert('L'); h=im.histogram(); n=sum(h); nz=n-sum(h[:12]); print('non-black fraction', nz/n); raise SystemExit(0 if nz/n>0.02 else 1)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-menu-screenshot-and-logcat
+          path: |
+            menu.png
+            logcat.txt

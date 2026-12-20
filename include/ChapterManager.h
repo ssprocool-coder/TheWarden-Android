@@ -27,6 +27,7 @@ public:
     void playEnding();
 
     std::function<void(const std::string&)> onObjectiveUpdate;
+    std::function<void(int)>                onChapterStart;   // engine hook (spawn points etc.)
     std::function<void(const std::vector<DialogueLine>&, std::function<void()>)> onDialogue;
 
 private:
@@ -60,10 +61,12 @@ public:
     bool load();
     bool hasSave() const;
     void deleteSave();
+    // App-private files dir from Context.getFilesDir() (multi-user safe).
+    void setDirectory(const std::string& dir) { m_path = dir + "/save.dat"; }
 
 private:
     SaveSystem() = default;
-    static constexpr const char* SAVE_FILE = "/data/data/com.thewarden/files/save.dat";
+    std::string m_path = "/data/data/com.thewarden/files/save.dat";
 };
 
 } // namespace TheWarden

@@ -96,6 +96,28 @@ struct mat4 {
         return r;
     }
 
+    static mat4 rotateX(float rad) {
+        mat4 r; float c = std::cos(rad), s = std::sin(rad);
+        r.m[5] = c; r.m[6] = s; r.m[9] = -s; r.m[10] = c;
+        return r;
+    }
+
+    static mat4 rotateZ(float rad) {
+        mat4 r; float c = std::cos(rad), s = std::sin(rad);
+        r.m[0] = c; r.m[1] = s; r.m[4] = -s; r.m[5] = c;
+        return r;
+    }
+
+    // Columns are the given basis vectors + translation (model -> world).
+    static mat4 fromBasis(const vec3& x, const vec3& y, const vec3& z, const vec3& t) {
+        mat4 r;
+        r.m[0]=x.x; r.m[1]=x.y; r.m[2]=x.z;   r.m[3]=0;
+        r.m[4]=y.x; r.m[5]=y.y; r.m[6]=y.z;   r.m[7]=0;
+        r.m[8]=z.x; r.m[9]=z.y; r.m[10]=z.z;  r.m[11]=0;
+        r.m[12]=t.x; r.m[13]=t.y; r.m[14]=t.z; r.m[15]=1;
+        return r;
+    }
+
     static mat4 perspective(float fovY, float aspect, float nearZ, float farZ) {
         mat4 r;
         float f = 1.0f / std::tan(fovY * 0.5f);

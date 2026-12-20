@@ -34,6 +34,9 @@ struct Door {
     bool   open      = false;
     bool   locked    = false;
     int    keyItemId = -1;  // ItemID required to unlock
+    bool   alongX    = true;   // door sits in a wall that runs along X (wall at constant z)
+    bool   opening   = false;  // permanent doorway: no leaf, never blocks
+    int    cellIndex = -1;     // >=0: cell door, opened when that student is rescued
     float  openAngle = 0.0f;
     float  targetAngle = 0.0f;
     std::string label;
@@ -42,12 +45,19 @@ struct Door {
     void tryOpen(bool hasKey);
 };
 
+// A decoration. meshType "box" = coloured box centred on pos (scale = size).  Any other
+// value names a model in assets/models (e.g. "desk_set"): drawn at scale 1 with its
+// origin on the floor at pos, rotated by yaw, textured with `tex` (assets/textures/*).
+// If the model/texture is missing, a box of `scale` (bounding size) is drawn instead.
 struct Prop {
-    std::string meshType; // "box", "sphere" etc
+    std::string meshType;
     vec3  pos;
     vec3  scale = {1,1,1};
     vec4  color = {0.5f,0.5f,0.5f,1.0f};
     bool  castsShadow = true;
+    float yaw = 0.0f;
+    std::string tex;
+    float uvScale = 1.0f;     // not used by models (they carry UVs); kept for boxes
 };
 
 struct Room {
@@ -60,6 +70,8 @@ struct Room {
     std::vector<Prop>  props;
     std::vector<Door*> doors;
     bool  isUnderground = false;
+    // surface textures (assets/textures/<name>); empty / missing = flat room colours
+    std::string texWall, texFloor, texCeil;
 
     struct Light {
         vec3  pos;
@@ -75,6 +87,8 @@ struct Room {
     void update(float dt);
 };
 
+struct Wall { AABB box; vec4 color; };
+
 class World {
 public:
     World();
@@ -89,8 +103,17 @@ public:
     bool   isUndergroundPos(const vec3& pos) const;
 
     // Collision
-    bool    isSolid(const vec3& pos) const;
+    bool    isSolid(const vec3& pos) const;                         // inside a wall / closed door
     vec3    resolveCollision(const vec3& oldPos, const vec3& newPos, float radius) const;
+    float   groundY(const vec3& pos) const;                         // floor height (stairs ramp down)
+    bool    segmentClear(const vec3& a, const vec3& b) const;       // line of sight (walls + closed doors)
+    bool    findPath(const vec3& from, const vec3& to, std::vector<vec3>& out) const;  // via doorways
+    void    openDoorsNear(const vec3& p, float radius);             // NPC opens unlocked doors
+    int     roomIndexAt(const vec3& p) const;
+
+    // Fill rooms with furniture/props (models). `reserved` = points that must stay clear
+    // (pickups, stations, lockers, students). Purely decorative: no collision.
+    void    populateProps(const std::vector<vec3>& reserved);
 
     // Granny safe-zone boundary
     float   getUndergroundBoundaryZ() const { return m_undergroundBoundaryZ; }
@@ -98,11 +121,23 @@ public:
     std::vector<std::unique_ptr<Room>> rooms;
     std::vector<Door>                  doors;
     std::vector<Prop>                  globalProps;
+    std::vector<Wall>                  walls;
+    std::vector<AABB>                  colliders;   // furniture footprints (solid below their top)
 
 private:
+    void buildDoors();
+    void buildWalls();
+    void buildGraph();
+    bool blockedAt(float x, float z, float y, float r) const;
+    AABB doorBox(const Door& d) const;
+    std::vector<std::pair<int,int>> m_wallRange;   // per room: [first,last) into walls
+    std::vector<std::pair<int,int>> m_doorRooms;   // per door: rooms on either side (-1 = none)
+
     void buildMainSchool();
     void buildUndergroundBase();
-    void addFurniture(Room& room);
+    void assignMaterials();
+    void addFurniture(Room& room, const std::vector<vec3>& reserved);
+    void drawProp(class Renderer& rend, const Prop& p) const;
 
     float m_undergroundBoundaryZ = -50.0f;
 };

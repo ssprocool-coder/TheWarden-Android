@@ -4,6 +4,8 @@
 #include "Logger.h"
 #include <algorithm>
 #include <numeric>
+#include <chrono>
+#include <cstdint>
 
 namespace TheWarden {
 
@@ -19,10 +21,13 @@ void MemoryPuzzle::init() {
     // Duplicate
     for (int i = 0; i < GRID * GRID / 2; ++i)
         m_tiles[GRID*GRID/2 + i] = m_tiles[i];
-    // Shuffle using simple Fisher-Yates (no <random> needed)
+    // Fisher-Yates shuffle with an unsigned xorshift generator.  (The original
+    // computed `i * 1103515245` in signed int: undefined behaviour on overflow,
+    // which at -O1+ produced an out-of-range index and heap corruption.)
+    uint32_t rng = (uint32_t)std::chrono::steady_clock::now().time_since_epoch().count() | 1u;
     for (int i = GRID*GRID-1; i > 0; --i) {
-        int j = (i * 1103515245 + 12345) & 0x7fffffff;
-        j = j % (i+1);
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        int j = (int)(rng % (uint32_t)(i + 1));
         std::swap(m_tiles[i], m_tiles[j]);
     }
 

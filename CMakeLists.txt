@@ -26,6 +26,7 @@ set(WARDEN_SOURCES
     src/renderer/Renderer.cpp
     src/renderer/ShaderProgram.cpp
     src/renderer/Mesh.cpp
+    src/renderer/ResourceCache.cpp
     src/renderer/Camera.cpp
     src/renderer/Lighting.cpp
     src/renderer/TextRenderer.cpp
@@ -88,6 +89,8 @@ set(WARDEN_SOURCES
 
     # Save
     src/save/SaveSystem.cpp
+    src/save/Settings.cpp
+    src/gameplay/Cutscene.cpp
 
     # Android JNI entry
     android/app/src/main/cpp/jni_bridge.cpp
@@ -121,3 +124,6 @@ target_compile_definitions(thewarden PRIVATE
     THEWARDEN_VERSION_MAJOR=1
     THEWARDEN_VERSION_MINOR=0
 )
+
+# 16 KB page-size compatible ELF segments (Android 15+ devices); harmless elsewhere.
+target_link_options(thewarden PRIVATE -Wl,-z,max-page-size=16384)

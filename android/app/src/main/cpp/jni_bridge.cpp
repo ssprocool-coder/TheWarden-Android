@@ -4,101 +4,81 @@
 #include <android/asset_manager_jni.h>
 #include "Engine.h"
 #include "AssetManager.h"
+#include "ChapterManager.h"
+#include "Settings.h"
 #include "Logger.h"
 
 using namespace TheWarden;
 
+// Keeps the Java AssetManager alive: AAssetManager_fromJava() is only valid
+// while the Java object is not garbage collected.
+static jobject g_assetMgrRef = nullptr;
+
 extern "C" {
 
 JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativeInit(
-        JNIEnv* env, jclass /*clazz*/,
-        jobject surface,
-        jobject assetManager,
-        jint width, jint height)
+Java_com_thewarden_MainActivity_nativeStart(JNIEnv* env, jclass, jobject assetManager, jstring filesDir)
 {
-    LOGI("nativeInit %d x %d", width, height);
-
-    AAssetManager* am = AAssetManager_fromJava(env, assetManager);
-    AssetManager::get().setNativeManager(am);
-
-    ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
-    if (!window) { LOGE("nativeInit: null window"); return; }
-
-    EngineConfig cfg;
-    cfg.screenWidth  = width;
-    cfg.screenHeight = height;
-    cfg.debugMode    = false;
-
-    if (!Engine::getInstance().init(window, cfg)) {
-        LOGE("Engine::init failed!");
+    LOGI("nativeStart");
+    if (g_assetMgrRef) { env->DeleteGlobalRef(g_assetMgrRef); g_assetMgrRef = nullptr; }
+    if (assetManager) {
+        g_assetMgrRef = env->NewGlobalRef(assetManager);
+        AssetManager::get().setNativeManager(AAssetManager_fromJava(env, g_assetMgrRef));
     }
-    ANativeWindow_release(window);
+    if (filesDir) {
+        const char* d = env->GetStringUTFChars(filesDir, nullptr);
+        if (d) { SaveSystem::get().setDirectory(d); Settings::get().setDirectory(d); Settings::get().load(); env->ReleaseStringUTFChars(filesDir, d); }
+    }
+    EngineConfig cfg;
+    cfg.debugMode = false;
+    Engine::getInstance().start(cfg);   // render thread; EGL/GL are created there
 }
 
-// Called by Java when Android gives us a new Surface after a pause/resume cycle.
-// The EGL context and all GPU resources are preserved; only the window surface
-// is recreated.
+// Surface created/changed (first time, resize, or recreated after resume).
 JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativeSurfaceChanged(
-        JNIEnv* env, jclass /*clazz*/,
-        jobject surface, jint width, jint height)
+Java_com_thewarden_MainActivity_nativeSurfaceChanged(JNIEnv* env, jclass, jobject surface, jint w, jint h)
 {
-    LOGI("nativeSurfaceChanged %d x %d", width, height);
+    LOGI("nativeSurfaceChanged %d x %d", w, h);
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     if (!window) { LOGE("nativeSurfaceChanged: null window"); return; }
-    Engine::getInstance().handleSurfaceChanged(window, width, height);
-    ANativeWindow_release(window);
+    Engine::getInstance().setWindow(window, w, h);   // engine owns the reference now
 }
 
+// Blocks until the render thread has released the window.
 JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativeStep(JNIEnv* /*env*/, jclass /*clazz*/)
+Java_com_thewarden_MainActivity_nativeSurfaceDestroyed(JNIEnv*, jclass)
 {
-    static float dt = 0.016f;
-    Engine::getInstance().update(dt);
-    Engine::getInstance().render();
+    LOGI("nativeSurfaceDestroyed");
+    Engine::getInstance().setWindow(nullptr, 0, 0);
 }
 
-JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativePause(JNIEnv* /*env*/, jclass /*clazz*/)
-{
-    LOGI("nativePause");
-    Engine::getInstance().pause();
-}
+JNIEXPORT jfloat JNICALL
+Java_com_thewarden_MainActivity_nativeGetRenderScale(JNIEnv*, jclass) { return (jfloat)Settings::get().renderScale(); }
+
+JNIEXPORT jboolean JNICALL
+Java_com_thewarden_MainActivity_nativeConsumeQuit(JNIEnv*, jclass) { return Engine::getInstance().consumeQuitRequest() ? JNI_TRUE : JNI_FALSE; }
+
+JNIEXPORT void JNICALL Java_com_thewarden_MainActivity_nativePause(JNIEnv*, jclass)  { Engine::getInstance().pause(); }
+JNIEXPORT void JNICALL Java_com_thewarden_MainActivity_nativeResume(JNIEnv*, jclass) { Engine::getInstance().resume(); }
 
 JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativeResume(JNIEnv* /*env*/, jclass /*clazz*/)
+Java_com_thewarden_MainActivity_nativeStop(JNIEnv* env, jclass)
 {
-    LOGI("nativeResume");
-    Engine::getInstance().resume();
+    LOGI("nativeStop");
+    Engine::getInstance().stop();
+    AssetManager::get().setNativeManager(nullptr);
+    if (g_assetMgrRef) { env->DeleteGlobalRef(g_assetMgrRef); g_assetMgrRef = nullptr; }
 }
 
-JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativeDestroy(JNIEnv* /*env*/, jclass /*clazz*/)
+JNIEXPORT jstring JNICALL
+Java_com_thewarden_MainActivity_nativeGetLastError(JNIEnv* env, jclass)
 {
-    LOGI("nativeDestroy");
-    Engine::getInstance().shutdown();
+    std::string e = Engine::getInstance().getLastError();
+    return e.empty() ? nullptr : env->NewStringUTF(e.c_str());
 }
 
-JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativeTouchDown(
-        JNIEnv* /*env*/, jclass /*clazz*/, jint id, jfloat x, jfloat y)
-{
-    Engine::getInstance().onTouchDown(id, x, y);
-}
-
-JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativeTouchMove(
-        JNIEnv* /*env*/, jclass /*clazz*/, jint id, jfloat x, jfloat y)
-{
-    Engine::getInstance().onTouchMove(id, x, y);
-}
-
-JNIEXPORT void JNICALL
-Java_com_thewarden_MainActivity_nativeTouchUp(
-        JNIEnv* /*env*/, jclass /*clazz*/, jint id, jfloat x, jfloat y)
-{
-    Engine::getInstance().onTouchUp(id, x, y);
-}
+JNIEXPORT void JNICALL Java_com_thewarden_MainActivity_nativeTouchDown(JNIEnv*, jclass, jint id, jfloat x, jfloat y) { Engine::getInstance().onTouchDown(id, x, y); }
+JNIEXPORT void JNICALL Java_com_thewarden_MainActivity_nativeTouchMove(JNIEnv*, jclass, jint id, jfloat x, jfloat y) { Engine::getInstance().onTouchMove(id, x, y); }
+JNIEXPORT void JNICALL Java_com_thewarden_MainActivity_nativeTouchUp  (JNIEnv*, jclass, jint id, jfloat x, jfloat y) { Engine::getInstance().onTouchUp(id, x, y); }
 
 } // extern "C"

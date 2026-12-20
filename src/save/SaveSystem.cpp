@@ -12,14 +12,14 @@ SaveSystem& SaveSystem::get() {
 }
 
 bool SaveSystem::hasSave() const {
-    FILE* f = fopen(SAVE_FILE, "rb");
+    FILE* f = fopen(m_path.c_str(), "rb");
     if (f) { fclose(f); return true; }
     return false;
 }
 
 bool SaveSystem::save() {
-    FILE* f = fopen(SAVE_FILE, "wb");
-    if (!f) { LOGE("SaveSystem: cannot open %s for write", SAVE_FILE); return false; }
+    FILE* f = fopen(m_path.c_str(), "wb");
+    if (!f) { LOGE("SaveSystem: cannot open %s for write", m_path.c_str()); return false; }
 
     auto& gs = GameState::get();
 
@@ -40,13 +40,16 @@ bool SaveSystem::save() {
         fwrite(&gs.puzzles[i].unlocked, sizeof(bool), 1, f);
     }
 
+    uint32_t picked = gs.pickedMask;
+    fwrite(&picked, sizeof(uint32_t), 1, f);
+
     fclose(f);
-    LOGI("Game saved to %s", SAVE_FILE);
+    LOGI("Game saved to %s", m_path.c_str());
     return true;
 }
 
 bool SaveSystem::load() {
-    FILE* f = fopen(SAVE_FILE, "rb");
+    FILE* f = fopen(m_path.c_str(), "rb");
     if (!f) { LOGW("SaveSystem: no save file found"); return false; }
 
     auto& gs = GameState::get();
@@ -68,13 +71,16 @@ bool SaveSystem::load() {
         fread(&gs.puzzles[i].unlocked, sizeof(bool), 1, f);
     }
 
+    uint32_t picked = 0;
+    if (fread(&picked, sizeof(uint32_t), 1, f) == 1) gs.pickedMask = picked;   // absent in old saves
+
     fclose(f);
-    LOGI("Game loaded from %s (chapter %d)", SAVE_FILE, gs.currentChapter);
+    LOGI("Game loaded from %s (chapter %d)", m_path.c_str(), gs.currentChapter);
     return true;
 }
 
 void SaveSystem::deleteSave() {
-    remove(SAVE_FILE);
+    remove(m_path.c_str());
     LOGI("Save file deleted");
 }
 
