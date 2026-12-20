@@ -54,6 +54,12 @@ void ShaderProgram::setInt  (const char* n, int v)           const { glUniform1i
 void ShaderProgram::setFloat(const char* n, float v)         const { glUniform1f (glGetUniformLocation(m_prog,n), v); }
 void ShaderProgram::setVec2 (const char* n, const vec2& v)   const { glUniform2f (glGetUniformLocation(m_prog,n), v.x, v.y); }
 void ShaderProgram::setVec3 (const char* n, const vec3& v)   const { glUniform3f (glGetUniformLocation(m_prog,n), v.x, v.y, v.z); }
+void ShaderProgram::setVec3Array(const char* n, const float* values, std::size_t count) const {
+    glUniform3fv(glGetUniformLocation(m_prog, n), static_cast<GLsizei>(count), values);
+}
+void ShaderProgram::setFloatArray(const char* n, const float* values, std::size_t count) const {
+    glUniform1fv(glGetUniformLocation(m_prog, n), static_cast<GLsizei>(count), values);
+}
 void ShaderProgram::setVec4 (const char* n, const vec4& v)   const { glUniform4f (glGetUniformLocation(m_prog,n), v.x, v.y, v.z, v.w); }
 void ShaderProgram::setMat4 (const char* n, const mat4& m)   const { glUniformMatrix4fv(glGetUniformLocation(m_prog,n), 1, GL_FALSE, m.data()); }
 

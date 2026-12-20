@@ -1,5 +1,6 @@
 #pragma once
 #include <GLES3/gl3.h>
+#include <cstdint>
 #include <vector>
 #include "Math.h"
 
@@ -15,11 +16,18 @@ class Mesh {
 public:
     Mesh() = default;
     ~Mesh();
+    Mesh(const Mesh&) = delete;
+    Mesh& operator=(const Mesh&) = delete;
+    Mesh(Mesh&& other) noexcept;
+    Mesh& operator=(Mesh&& other) noexcept;
 
     void upload(const std::vector<Vertex>& verts,
-                const std::vector<uint32_t>& indices);
+                const std::vector<uint32_t>& indices,
+                GLenum usage = GL_STATIC_DRAW);
     void draw()  const;
     void destroy();
+    void abandon();
+    static bool loadWMesh(const std::vector<uint8_t>& bytes, Mesh& out);
 
     // Procedural shapes
     static Mesh createBox   (float w, float h, float d);

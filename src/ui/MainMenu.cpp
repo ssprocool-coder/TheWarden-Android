@@ -2,6 +2,7 @@
 #include "GameState.h"
 #include "AudioManager.h"
 #include "Logger.h"
+#include "ResourceCache.h"
 #include <cmath>
 
 namespace TheWarden {
@@ -14,13 +15,18 @@ void TouchControls::render(Renderer& rend, int screenW, int screenH) {
     float jcx = w * joystickBase.x;
     float jcy = h * joystickBase.y;
     float jr  = w * joystickRad;
-    rend.drawCircle(jcx, jcy, jr,      {1.0f,1.0f,1.0f,0.12f});
-    rend.drawCircle(jcx, jcy, jr*0.9f, {0.0f,0.0f,0.0f,0.10f});
+    const Texture* icons = ResourceCache::get().texture("ui/icons");
+    if (icons) rend.drawIcon(29, jcx - jr, jcy - jr, jr * 2.0f, {1,1,1,0.4f});
+    else {
+        rend.drawCircle(jcx, jcy, jr,      {1.0f,1.0f,1.0f,0.12f});
+        rend.drawCircle(jcx, jcy, jr*0.9f, {0.0f,0.0f,0.0f,0.10f});
+    }
 
     // Joystick knob
     float kx = jcx + m_knobOff.x * jr;
     float ky = jcy + m_knobOff.y * jr;
-    rend.drawCircle(kx, ky, jr*0.38f, {1.0f,1.0f,1.0f,0.30f});
+    if (icons) rend.drawIcon(30, kx - jr*0.38f, ky - jr*0.38f, jr*0.76f, {1,1,1,0.5f});
+    else rend.drawCircle(kx, ky, jr*0.38f, {1.0f,1.0f,1.0f,0.30f});
 
     // Button labels
     struct Btn { float x; float y; float w; float h; const char* label; };
@@ -31,8 +37,9 @@ void TouchControls::render(Renderer& rend, int screenW, int screenH) {
         {w*0.84f, h*0.77f, w*0.12f, h*0.07f, "BAG"},
         {w*0.84f, h*0.04f, w*0.12f, h*0.07f, "II"},
     };
+    const Texture* button = ResourceCache::get().texture("ui/button");
     for (auto& b : btns) {
-        rend.drawRect(b.x, b.y, b.w, b.h, {1.0f,1.0f,1.0f,0.16f});
+        rend.drawImageOr(button, b.x, b.y, b.w, b.h, {1,1,1,0.65f}, {1.0f,1.0f,1.0f,0.16f});
         rend.drawText(b.label, b.x + b.w*0.25f, b.y + b.h*0.28f, 15.0f, {1,1,1,0.9f});
     }
 }
@@ -45,12 +52,14 @@ void MainMenu::update(float dt) {
 void MainMenu::render(Renderer& rend, int w, int h) {
     float fw = (float)w, fh = (float)h;
 
-    // Dark background
-    rend.drawRect(0, 0, fw, fh, {0.02f,0.02f,0.03f,1.0f});
+    rend.drawImageOr(ResourceCache::get().texture("ui/menu_bg"),
+                     0, 0, fw, fh, {1,1,1,1}, {0.02f,0.02f,0.03f,1.0f});
 
     // Title
     float pulse = 0.85f + 0.15f * std::sin(m_animTime * 1.8f);
-    rend.drawRect(fw*0.10f, fh*0.12f, fw*0.80f, fh*0.12f, {0.1f,0.0f,0.0f,0.9f});
+    rend.drawImageOr(ResourceCache::get().texture("ui/panel"),
+                     fw*0.10f, fh*0.12f, fw*0.80f, fh*0.12f,
+                     {1,1,1,0.8f}, {0.1f,0.0f,0.0f,0.9f});
     rend.drawText("THE WARDEN", fw*0.22f, fh*0.145f, 36.0f, {pulse,0.1f,0.1f,1.0f});
     rend.drawText("A Horror Survival Game", fw*0.28f, fh*0.218f, 16.0f, {0.6f,0.5f,0.5f,0.9f});
 
@@ -62,8 +71,13 @@ void MainMenu::render(Renderer& rend, int w, int h) {
         {fh*0.62f, "SETTINGS",  {0.18f,0.18f,0.22f,0.90f}},
         {fh*0.72f, "QUIT",      {0.12f,0.12f,0.14f,0.90f}},
     };
+    const Texture* button = ResourceCache::get().texture("ui/button");
     for (auto& it : items) {
-        rend.drawRect(fw*0.20f, it.y, fw*0.60f, fh*0.075f, it.col);
+        const vec4 tint = {std::min(1.0f, it.col.x*2.2f+0.35f),
+                           std::min(1.0f, it.col.y*2.2f+0.35f),
+                           std::min(1.0f, it.col.z*2.2f+0.35f), 0.95f};
+        rend.drawImageOr(button, fw*0.20f, it.y, fw*0.60f, fh*0.075f,
+                         tint, it.col);
         rend.drawText(it.label, fw*0.35f, it.y + fh*0.022f, 22.0f, {1,1,1,1});
     }
 
@@ -81,7 +95,9 @@ void MainMenu::onTouch(float nx, float ny) {
 // ── PauseMenu ─────────────────────────────────────────────────────────────────
 void PauseMenu::render(Renderer& rend, int w, int h) {
     float fw = (float)w, fh = (float)h;
-    rend.drawRect(fw*0.15f, fh*0.25f, fw*0.70f, fh*0.50f, {0.04f,0.04f,0.06f,0.94f});
+    rend.drawImageOr(ResourceCache::get().texture("ui/panel"),
+                     fw*0.15f, fh*0.25f, fw*0.70f, fh*0.50f,
+                     {1,1,1,0.95f}, {0.04f,0.04f,0.06f,0.94f});
     rend.drawText("PAUSED", fw*0.37f, fh*0.28f, 28.0f, {0.9f,0.9f,0.9f,1.0f});
 
     struct Btn { float y; const char* lbl; };
@@ -90,8 +106,10 @@ void PauseMenu::render(Renderer& rend, int w, int h) {
         {fh*0.48f, "MAIN MENU"},
         {fh*0.58f, "QUIT"},
     };
+    const Texture* button = ResourceCache::get().texture("ui/button");
     for (auto& b : btns) {
-        rend.drawRect(fw*0.28f, b.y, fw*0.44f, fh*0.07f, {0.20f,0.20f,0.25f,0.92f});
+        rend.drawImageOr(button, fw*0.28f, b.y, fw*0.44f, fh*0.07f,
+                         {1,1,1,0.92f}, {0.20f,0.20f,0.25f,0.92f});
         rend.drawText(b.lbl, fw*0.38f, b.y+fh*0.022f, 20.0f, {1,1,1,1});
     }
 }
@@ -107,7 +125,9 @@ void PauseMenu::onTouch(float /*x*/, float y) {
 void InventoryUI::render(Renderer& rend, int w, int h) {
     if (!m_open) return;
     float fw = (float)w, fh = (float)h;
-    rend.drawRect(fw*0.05f, fh*0.10f, fw*0.90f, fh*0.75f, {0.05f,0.05f,0.07f,0.95f});
+    rend.drawImageOr(ResourceCache::get().texture("ui/panel"),
+                     fw*0.05f, fh*0.10f, fw*0.90f, fh*0.75f,
+                     {1,1,1,0.95f}, {0.05f,0.05f,0.07f,0.95f});
     rend.drawText("INVENTORY", fw*0.38f, fh*0.115f, 22.0f, {0.9f,0.8f,0.5f,1.0f});
 
     static const char* ITEM_NAMES[] = {
@@ -117,12 +137,15 @@ void InventoryUI::render(Renderer& rend, int w, int h) {
     };
 
     auto& inv = GameState::get().inventory;
+    const Texture* button = ResourceCache::get().texture("ui/button");
     int   col = 0, row = 0;
     for (int i = 0; i < ITEM_COUNT; ++i) {
         if (!inv.test(i)) continue;
         float ix = fw*0.08f + col * fw*0.30f;
         float iy = fh*0.18f + row * fh*0.09f;
-        rend.drawRect(ix, iy, fw*0.26f, fh*0.075f, {0.18f,0.15f,0.12f,0.9f});
+        rend.drawImageOr(button, ix, iy, fw*0.26f, fh*0.075f,
+                         {1,1,1,0.9f}, {0.18f,0.15f,0.12f,0.9f});
+        rend.drawIcon(i, ix + 5.0f, iy + fh*0.008f, fh*0.055f);
         rend.drawText(i < ITEM_COUNT ? ITEM_NAMES[i] : "Item",
                       ix+8, iy+fh*0.022f, 14.0f, {0.9f,0.9f,0.8f,1.0f});
         if (++col >= 3) { col=0; ++row; }
@@ -131,7 +154,8 @@ void InventoryUI::render(Renderer& rend, int w, int h) {
         rend.drawText("Empty — find items in the school.",
                       fw*0.18f, fh*0.45f, 16.0f, {0.5f,0.5f,0.5f,0.9f});
 
-    rend.drawRect(fw*0.38f, fh*0.82f, fw*0.24f, fh*0.055f, {0.3f,0.1f,0.1f,0.9f});
+    rend.drawImageOr(button, fw*0.38f, fh*0.82f, fw*0.24f, fh*0.055f,
+                     {1,0.6f,0.6f,0.95f}, {0.3f,0.1f,0.1f,0.9f});
     rend.drawText("CLOSE", fw*0.44f, fh*0.832f, 16.0f, {1,1,1,1});
 }
 
@@ -172,7 +196,7 @@ void EndingScreen::render(Renderer& rend, int w, int h) {
     if (!m_active) return;
     float fw = (float)w, fh = (float)h;
 
-    rend.drawRect(0, 0, fw, fh, {0.0f,0.0f,0.0f,0.92f});
+    rend.drawRect(0, 0, fw, fh, {0.0f,0.0f,0.0f,0.70f});
 
     if (m_type == Type::GAME_OVER) {
         rend.drawRect(fw*0.10f, fh*0.38f, fw*0.80f, fh*0.14f, {0.35f,0.0f,0.0f,0.95f});

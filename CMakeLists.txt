@@ -28,6 +28,7 @@ set(WARDEN_SOURCES
     src/renderer/Mesh.cpp
     src/renderer/Camera.cpp
     src/renderer/Lighting.cpp
+    src/renderer/ResourceCache.cpp
     src/renderer/TextRenderer.cpp
     src/renderer/UIRenderer.cpp
 

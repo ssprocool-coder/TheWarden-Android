@@ -1,29 +1,81 @@
 #include "Mesh.h"
 #include "Logger.h"
 #include <cmath>
+#include <cstring>
 
 namespace TheWarden {
 
 Mesh::~Mesh() { destroy(); }
 
+Mesh::Mesh(Mesh&& other) noexcept
+    : m_vao(other.m_vao), m_vbo(other.m_vbo), m_ebo(other.m_ebo), m_count(other.m_count) {
+    other.abandon();
+}
+
+Mesh& Mesh::operator=(Mesh&& other) noexcept {
+    if (this != &other) {
+        destroy();
+        m_vao = other.m_vao;
+        m_vbo = other.m_vbo;
+        m_ebo = other.m_ebo;
+        m_count = other.m_count;
+        other.abandon();
+    }
+    return *this;
+}
+
+bool Mesh::loadWMesh(const std::vector<uint8_t>& bytes, Mesh& out) {
+    if (bytes.size() < 12 || std::memcmp(bytes.data(), "WMS1", 4) != 0) return false;
+
+    uint32_t vertexCount = 0, indexCount = 0;
+    std::memcpy(&vertexCount, bytes.data() + 4, sizeof(vertexCount));
+    std::memcpy(&indexCount, bytes.data() + 8, sizeof(indexCount));
+    static_assert(sizeof(Vertex) == 32, "WMS1 vertices must contain eight packed floats");
+    if (vertexCount == 0 || vertexCount > 65535 || indexCount == 0 || indexCount % 3 != 0)
+        return false;
+
+    const size_t vertexBytes = static_cast<size_t>(vertexCount) * sizeof(Vertex);
+    const size_t indexBytes = static_cast<size_t>(indexCount) * sizeof(uint16_t);
+    if (vertexBytes > bytes.size() - 12 || indexBytes != bytes.size() - 12 - vertexBytes)
+        return false;
+
+    std::vector<Vertex> vertices(vertexCount);
+    std::memcpy(vertices.data(), bytes.data() + 12, vertexBytes);
+    std::vector<uint32_t> indices(indexCount);
+    const uint8_t* src = bytes.data() + 12 + vertexBytes;
+    for (uint32_t i = 0; i < indexCount; ++i) {
+        uint16_t index = 0;
+        std::memcpy(&index, src + static_cast<size_t>(i) * sizeof(index), sizeof(index));
+        if (index >= vertexCount) return false;
+        indices[i] = index;
+    }
+
+    out.upload(vertices, indices);
+    return out.ok();
+}
+
 void Mesh::upload(const std::vector<Vertex>& verts,
-                  const std::vector<uint32_t>& indices) {
-    destroy();
-    glGenVertexArrays(1, &m_vao);
-    glGenBuffers(1, &m_vbo);
-    glGenBuffers(1, &m_ebo);
+                  const std::vector<uint32_t>& indices,
+                  GLenum usage) {
+    if (verts.empty() || indices.empty()) {
+        destroy();
+        return;
+    }
+    if (!m_vao) glGenVertexArrays(1, &m_vao);
+    if (!m_vbo) glGenBuffers(1, &m_vbo);
+    if (!m_ebo) glGenBuffers(1, &m_ebo);
 
     glBindVertexArray(m_vao);
 
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glBufferData(GL_ARRAY_BUFFER,
                  (GLsizeiptr)(verts.size() * sizeof(Vertex)),
-                 verts.data(), GL_STATIC_DRAW);
+                 verts.data(), usage);
 
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_ebo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER,
                  (GLsizeiptr)(indices.size() * sizeof(uint32_t)),
-                 indices.data(), GL_STATIC_DRAW);
+                 indices.data(), usage);
 
     // position
     glEnableVertexAttribArray(0);
@@ -53,6 +105,11 @@ void Mesh::destroy() {
     if (m_vao) { glDeleteVertexArrays(1, &m_vao); m_vao = 0; }
     if (m_vbo) { glDeleteBuffers(1, &m_vbo); m_vbo = 0; }
     if (m_ebo) { glDeleteBuffers(1, &m_ebo); m_ebo = 0; }
+    m_count = 0;
+}
+
+void Mesh::abandon() {
+    m_vao = m_vbo = m_ebo = 0;
     m_count = 0;
 }
 
@@ -99,11 +156,21 @@ Mesh Mesh::createPlane(float w, float d, int div) {
             float fz = -hd + d * zi / div;
             verts.push_back({{fx,0,fz},{0,1,0},{(float)xi/div,(float)zi/div}});
         }
+    const uint32_t backOffset = static_cast<uint32_t>(verts.size());
+    const size_t frontVertexCount = verts.size();
+    for (size_t i = 0; i < frontVertexCount; ++i) {
+        Vertex back = verts[i];
+        back.normal.y = -1.0f;
+        verts.push_back(back);
+    }
     for (int zi = 0; zi < div; ++zi)
         for (int xi = 0; xi < div; ++xi) {
             uint32_t b = (uint32_t)(zi*(div+1)+xi);
-            idx.insert(idx.end(), {b,b+1,b+(uint32_t)(div+1)+1,
-                                   b,b+(uint32_t)(div+1)+1,b+(uint32_t)(div+1)});
+            const uint32_t row = static_cast<uint32_t>(div + 1);
+            idx.insert(idx.end(), {b,b+row,b+row+1, b,b+row+1,b+1});
+            const uint32_t back = backOffset + b;
+            idx.insert(idx.end(), {back,back+1,back+row+1,
+                                   back,back+row+1,back+row});
         }
     Mesh m; m.upload(verts, idx); return m;
 }

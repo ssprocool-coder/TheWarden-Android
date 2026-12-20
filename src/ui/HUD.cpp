@@ -1,6 +1,7 @@
 #include "UI.h"
 #include "GameState.h"
 #include "Logger.h"
+#include "ResourceCache.h"
 
 namespace TheWarden {
 
@@ -28,14 +29,17 @@ void HUD::showAlert(const std::string& text, float duration) {
 void HUD::render(Renderer& rend, int screenW, int screenH) {
     float w = (float)screenW, h = (float)screenH;
     auto& gs = GameState::get();
+    const Texture* icons = ResourceCache::get().texture("ui/icons");
 
     // ── Health bar ────────────────────────────────────────────────────────────
+    if (icons) rend.drawIcon(19, w*0.035f, h*0.89f, h*0.045f);
     drawHealthBar(rend, w, h, gs.playerHealth);
 
     // ── Rescue counter (top centre) ───────────────────────────────────────────
     if (gs.currentChapter >= 5) {
         std::string sc = "Students: " + std::to_string(gs.studentsRescued()) + "/10";
         rend.drawRect(w*0.38f, h*0.02f, w*0.24f, h*0.038f, {0.0f,0.0f,0.0f,0.55f});
+        if (icons) rend.drawIcon(18, w*0.39f, h*0.018f, h*0.04f);
         rend.drawText(sc, w*0.40f, h*0.026f, 15.0f, {0.9f,0.9f,0.5f,1.0f});
     }
 
@@ -43,6 +47,7 @@ void HUD::render(Renderer& rend, int screenW, int screenH) {
     if (gs.currentChapter >= 5) {
         std::string pc = "Puzzles: " + std::to_string(gs.puzzlesSolved()) + "/15";
         rend.drawRect(w*0.38f, h*0.065f, w*0.24f, h*0.034f, {0.0f,0.0f,0.0f,0.50f});
+        if (icons) rend.drawIcon(17, w*0.39f, h*0.062f, h*0.036f);
         rend.drawText(pc, w*0.40f, h*0.070f, 13.0f, {0.7f,0.9f,0.7f,1.0f});
     }
 
@@ -50,6 +55,7 @@ void HUD::render(Renderer& rend, int screenW, int screenH) {
     if (m_objTimer > 0 && !m_objective.empty()) {
         float alpha = (m_objTimer < 1.0f) ? m_objTimer : 1.0f;
         rend.drawRect(w*0.05f, h*0.12f, w*0.90f, h*0.045f, {0.0f,0.0f,0.0f,0.6f*alpha});
+        if (icons) rend.drawIcon(16, w*0.055f, h*0.12f, h*0.045f, {1,1,1,alpha});
         rend.drawText("OBJECTIVE: " + m_objective,
                       w*0.07f, h*0.126f, 14.0f, {1.0f,0.85f,0.3f,alpha});
     }

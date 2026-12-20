@@ -1,6 +1,7 @@
 #include "Player.h"
 #include "InputManager.h"
 #include "Logger.h"
+#include "AudioManager.h"
 #include <cmath>
 
 namespace TheWarden {
@@ -100,7 +101,9 @@ void Player::heal(float amount) {
 }
 
 void Player::setHiding(bool h) {
+    const bool wasHiding = m_state == PlayerState::HIDING;
     m_state = h ? PlayerState::HIDING : PlayerState::IDLE;
+    if (h && !wasHiding) AudioManager::get().playSound(SoundID::SFX_LOCKER, 0.8f);
 }
 
 bool Player::hasItem(ItemID id) const {
@@ -111,6 +114,7 @@ bool Player::pickUpItem(ItemID id) {
     auto& inv = GameState::get().inventory;
     if (inv.test((size_t)id)) return false;
     inv.set((size_t)id);
+    AudioManager::get().playSound(SoundID::SFX_PICKUP, 0.8f);
     LOGI("Picked up item %d", (int)id);
     return true;
 }

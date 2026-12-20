@@ -8,7 +8,7 @@
 | Android SDK | API 33 | via SDK Manager |
 | Android NDK | 25.2.9519653 | via SDK Manager |
 | CMake | 3.22.1 | via SDK Manager |
-| JDK | 11+ | bundled with Android Studio |
+| JDK | 17 | bundled with Android Studio |
 
 ---
 
@@ -105,11 +105,19 @@ TheWarden/
 
 All shaders are GLSL ES 3.00 and embedded directly in the source code (no asset files needed for shaders).
 
+## Runtime assets
+
+The Android asset source set packages the repository's `assets/` directory. It contains 33
+`.wmesh` models (WMS1), 21 `.wtex` ETC2 textures (WTX1), and 28 mono 22.05 kHz/16-bit WAV
+clips. Models and textures are loaded and cached on demand; missing or invalid graphics assets
+use procedural geometry or flat-color fallbacks. Audio clips are parsed during audio
+initialization; missing or invalid clips are logged and skipped.
+
 ## Notes
 
 - All 15 puzzles have full touch-interactive UIs
 - Granny AI respects the underground base boundary (never enters)
 - 10 students to rescue, each with unique dialogue
 - All 8 chapters implemented with story sequences
-- OpenSL ES procedurally generates audio tones (no audio asset files required to run)
+- OpenSL ES plays the bundled WAV audio assets
 - Save system writes to app internal storage
